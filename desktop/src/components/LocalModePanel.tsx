@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { writeText } from "@tauri-apps/plugin-clipboard-manager";
 import { invoke } from "@tauri-apps/api/core";
 import { useFormatter, useTranslations } from "use-intl";
@@ -44,68 +44,55 @@ export default function LocalModePanel({ signedIn, listAll = false }: { signedIn
   const t = useTranslations("desktop.local");
   const format = useFormatter();
   const [busy, setBusy] = useState(false);
-  const [loadError, setLoadError] = useState<string | null>(null);
-  const latestRefresh = useRef(0);
-  const lastSettledRefresh = useRef(0);
-  const [actionError, setActionError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
   const [recordings, setRecordings] = useState<LocalRecording[]>([]);
   const [showAll, setShowAll] = useState(listAll);
   const [loaded, setLoaded] = useState(false);
   const [copiedPath, setCopiedPath] = useState<string | null>(null);
   const [confirmingId, setConfirmingId] = useState<string | null>(null);
-  const error = actionError ?? loadError;
-  const refresh = useCallback(async () => {
-    const request = ++latestRefresh.current;
-    let rows: LocalRecording[] | undefined;
-    let error: string | null = null;
-    try {
-      rows = await invoke<LocalRecording[]>("list_local_recordings");
-    } catch (err) {
-      error = String(err);
-    }
-    // Slow polls can finish after a newer poll or a refresh triggered by an action.
-    if (request <= lastSettledRefresh.current) return;
-    lastSettledRefresh.current = request;
-    if (rows) setRecordings(rows);
-    setLoadError(error);
-    setLoaded(true);
-  }, []);
+  const refresh = useCallback(
+    () =>
+      invoke<LocalRecording[]>("list_local_recordings")
+        .then(setRecordings)
+        .catch((err) => setError(String(err)))
+        .finally(() => setLoaded(true)),
+    [],
+  );
   useEffect(() => {
-    void refresh();
-    const timer = window.setInterval(refresh, 2000);
-    return () => {
-      window.clearInterval(timer);
-      lastSettledRefresh.current = latestRefresh.current;
-    };
+    let active = true;
+    const poll = () => { if (active) void refresh(); };
+    poll();
+    const timer = window.setInterval(poll, 2000);
+    return () => { active = false; window.clearInterval(timer); };
   }, [refresh]);
 
   const signIn = async () => {
-    setBusy(true); setActionError(null);
+    setBusy(true); setError(null);
     try {
       await invoke("begin_sign_in");
-    } catch (err) { setActionError(String(err)); }
+    } catch (err) { setError(String(err)); }
     finally { setBusy(false); }
   };
   const action = async (command: string, row: LocalRecording) => {
-    setActionError(null);
+    setError(null);
     try { await invoke(command, { id: row.id }); }
-    catch (err) { setActionError(String(err)); }
+    catch (err) { setError(String(err)); }
   };
   const copyPath = async (path: string) => {
-    setActionError(null);
+    setError(null);
     try { await writeText(path); setCopiedPath(path); }
-    catch (err) { setActionError(String(err)); }
+    catch (err) { setError(String(err)); }
   };
   const setKept = async (row: LocalRecording) => {
-    setActionError(null);
+    setError(null);
     try { await invoke("set_local_recording_kept", { id: row.id, kept: !row.kept }); await refresh(); }
-    catch (err) { setActionError(String(err)); }
+    catch (err) { setError(String(err)); }
   };
   const remove = async (row: LocalRecording) => {
-    setActionError(null);
+    setError(null);
     setConfirmingId(null);
     try { await invoke("delete_local_recording", { id: row.id }); await refresh(); }
-    catch (err) { setActionError(String(err)); }
+    catch (err) { setError(String(err)); }
   };
   const total = recordings.reduce((sum, row) => sum + row.bytes, 0);
   const recordingCard = (row: LocalRecording) => (
